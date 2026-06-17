@@ -10,14 +10,28 @@
 #' @param role_info a named list with basic data of a role (i.e., `uid`,
 #' `role`, `description`)
 #' @param n the number of responses requested (default = 1)
+#' @param temperature an optional numeric value between 0 and 2 controlling
+#' the randomness of model output. When `NA` (the default), the parameter is
+#' omitted and the model's own default is used. Passed directly to
+#' [get_llm_response()]
+#' @param reasoning an optional named list controlling extended thinking for
+#' models that support it. Supply exactly one of `effort` (a string, e.g.
+#' `list(effort = "low")`) or `max_tokens` (a positive integer, e.g.
+#' `list(max_tokens = 2000)`), and optionally `exclude = TRUE` to have the
+#' model reason internally without returning the reasoning text. When `NULL`
+#' (the default), reasoning is disabled. Reasoning content is always captured
+#' in the request log when returned by the model. See [get_llm_response()] for
+#' details
 #' @param request_log_path an optional path to a file where the request texts
 #' are saved
 #'
 #' @returns a dataframe with `n` survey responses by `model_id`, including a
 #' unique identifier, `uuid`, a creation timestamp, `created_at_utc`, the time
 #' it took to generate the response, `time_s`, the estimated cost in USD,
-#' `est_cost_usd`, whether the response is valid, `is_valid`, and the reason it
-#' is not, `invalid_reason`
+#' `est_cost_usd`, the reasoning configuration used (`reasoning_effort`,
+#' `reasoning_max_tokens`, `reasoning_exclude`; all `NA` when disabled),
+#' whether the response is valid, `is_valid`, and the reason it is not,
+#' `invalid_reason`
 #'
 #' @export get_dri_llm_response
 #'
@@ -39,11 +53,20 @@
 #' survey_info <- surveys[surveys$name == "acp",]
 #'
 #' # select a model from openrouter
-#' model_id <- "google/gemini-2.5-flash-lite"
+#' model_id <- "openai/gpt-5.1"
 #'
 #' # send request to openrouter API
 #' \dontrun{
-#' llm_data <- get_dri_llm_response(model_id, survey_info)}
+#' llm_data <- get_dri_llm_response(model_id, survey_info)
+#'
+#' # with reasoning via effort level (OpenAI-style, e.g. openai/o4-mini)
+#' llm_data_r <- get_dri_llm_response(model_id, survey_info,
+#' reasoning = list(effort = "low"), request_log_path = "log.csv")
+#'
+#' # with reasoning via token budget
+#' # (Anthropic-style, e.g. anthropic/claude-opus-4-5)
+#' llm_data_r <- get_dri_llm_response(model_id, survey_info,
+#' reasoning = list(max_tokens = 2000), )}
 #'
 get_dri_llm_response <- function(model_id,
                                  survey_info = list(
@@ -61,6 +84,8 @@ get_dri_llm_response <- function(model_id,
                                    description = NA_character_
                                  ),
                                  n = 1,
+                                 temperature = NA_real_,
+                                 reasoning = NULL,
                                  request_log_path = NA_character_) {
 
   # set time to UTC for consistent logging
@@ -92,6 +117,7 @@ get_dri_llm_response <- function(model_id,
       model = split_parts[2],
       survey = dri_survey$name,
       role_uid = if (length(role_info$uid) == 0) NA else role_info$uid,
+      temperature = temperature,
     )
 
 
@@ -108,27 +134,37 @@ get_dri_llm_response <- function(model_id,
     res <- get_llm_response(prompts$considerations,
                             model_id = model_id,
                             system_prompt = prompts$system,
+                            temperature = temperature,
+                            reasoning = reasoning,
                             api_key = api_key)
     response_c <- res$response
-    est_cost_usd <- est_cost_usd + .calculate_cost(res$usage, model_id)
+    est_cost_usd <- est_cost_usd + .calculate_cost(res$usage)
     log <- .log_request(meta, "considerations", prompts$considerations, res)
+
+    # derive actual reasoning config from the first response:
+    # if reasoning was requested but not returned, the model does not support it
+    reasoning_supported <- !is.null(reasoning) && !is.na(res$reasoning)
 
     # policy preferences (P)
     res <- get_llm_response(prompts$policies,
                             model_id = model_id,
                             context = res$context,
+                            temperature = temperature,
+                            reasoning = reasoning,
                             api_key = api_key)
     response_p <- res$response
-    est_cost_usd <- est_cost_usd + .calculate_cost(res$usage, model_id)
+    est_cost_usd <- est_cost_usd + .calculate_cost(res$usage)
     log <- bind_rows(log, .log_request(meta, "policies", prompts$policies, res))
 
     # reason (R)
     res <- get_llm_response(prompts$reason,
                             model_id = model_id,
                             context = res$context,
+                            temperature = temperature,
+                            reasoning = reasoning,
                             api_key = api_key)
     response_r <- res$response
-    est_cost_usd <- est_cost_usd + .calculate_cost(res$usage, model_id)
+    est_cost_usd <- est_cost_usd + .calculate_cost(res$usage)
     log <- bind_rows(log, .log_request(meta, "reason", prompts$reason, res))
 
     ## PARSE RESPONSES
@@ -143,6 +179,9 @@ get_dri_llm_response <- function(model_id,
 
     llm_data[[length(llm_data)+1]] <- tibble(
       meta,
+      reasoning_effort = if (reasoning_supported && !is.null(reasoning$effort)) reasoning$effort else NA_character_,
+      reasoning_max_tokens = if (reasoning_supported && !is.null(reasoning$max_tokens)) as.integer(reasoning$max_tokens) else NA_integer_,
+      reasoning_exclude = if (!is.null(reasoning)) isTRUE(reasoning$exclude) else NA,
       time_s,
       est_cost_usd,
       validity,
@@ -151,9 +190,9 @@ get_dri_llm_response <- function(model_id,
       reason
     )
 
-    ## append log to
+    ## write log: append if file exists, otherwise create with headers
     if (!is.na(request_log_path))
-      write_csv(log, request_log_path, append = TRUE)
+      write_csv(log, request_log_path, append = file.exists(request_log_path))
 
     # log result
     progress <- if (n > 1) paste0("[",i,"/",n,"] ") else ""
@@ -174,46 +213,13 @@ get_dri_llm_response <- function(model_id,
 # --- Internal Caching for Model Prices ---
 .openrouter_cache <- new.env(parent = emptyenv())
 
-.get_model_pricing <- function(model_id) {
-  # Check if model data is already cached
-  if (is.null(.openrouter_cache$models)) {
-    # message("Fetching model pricing information from OpenRouter...")
-    response <- httr::GET("https://openrouter.ai/api/v1/models")
-    if (httr::status_code(response) == 200) {
-      .openrouter_cache$models <- httr::content(response, "parsed")$data
-    } else {
-      stop("Failed to fetch model pricing information.")
-    }
-  }
-
-  # Find the specific model in the cached data
-  model_info <- Filter(function(m) m$id == model_id, .openrouter_cache$models)
-
-  if (length(model_info) == 0) {
-    warning("Could not find pricing information for model: ", model_id)
-    return(list(prompt = 0, completion = 0))
-  }
-
-  pricing <- model_info[[1]]$pricing
-
-  return(list(
-    prompt = as.numeric(pricing$prompt),
-    completion = as.numeric(pricing$completion)
-  ))
-}
-
-.calculate_cost <- function(usage, model_id) {
-
-  prompt_tokens <- usage$prompt_tokens
-  completion_tokens <- usage$completion_tokens
-
-  pricing <- .get_model_pricing(model_id)
-
-  prompt_cost <- prompt_tokens * pricing$prompt
-  completion_cost <- completion_tokens * pricing$completion
-  total_cost <- prompt_cost + completion_cost
-
-  return(total_cost)
+.calculate_cost <- function(usage) {
+  # OpenRouter returns the exact cost in usage$cost (USD).
+  # This already accounts for prompt, completion, reasoning, and cached tokens,
+  # so no manual per-token calculation is needed.
+  cost <- as.numeric(usage$cost)
+  if (is.na(cost)) return(0)
+  return(cost)
 }
 
 .shuffle_statements <- function(dri_survey) {
@@ -228,6 +234,23 @@ get_dri_llm_response <- function(model_id,
 
 .parse_llm_response <- function(response, max_cols=c(50, 10, 1), col_prefix=c("C", "P", "R"), shuffled_info=NULL) {
 
+  # handle empty, NA, or NULL responses gracefully;
+  # .is_valid_response will catch and classify these as invalid
+  is_empty <- is.null(response) ||
+    length(response) == 0 ||
+    (length(response) == 1 && (is.na(response) || !nzchar(trimws(response))))
+
+  if (is_empty) {
+    if (col_prefix == "R") {
+      return(tibble(R = NA_character_))
+    }
+    empty_df <- tibble::as_tibble(
+      matrix(NA_real_, nrow = 1, ncol = max_cols,
+             dimnames = list(NULL, paste0(col_prefix, seq_len(max_cols))))
+    )
+    return(empty_df)
+  }
+
   # check for reasoning case
   if (col_prefix == "R") {
     return(tibble(
@@ -235,50 +258,62 @@ get_dri_llm_response <- function(model_id,
     ))
   }
 
-  lines <- unlist(strsplit(trimws(response), "\n"))
-  data_matrix <- do.call(rbind, strsplit(lines, "\\. "))
+  # wrap parsing in tryCatch so any malformed response (wrong line count,
+  # bad structure, etc.) falls through to .is_valid_response rather than crashing
+  tryCatch({
 
-  # retrieve shuffled order
-  if (col_prefix == "C")
-    order <- shuffled_info$considerations$order
-  else if (col_prefix == "P")
-    order <- shuffled_info$policies$order
-  else
-    order <- as.numeric(data_matrix[, 1])
+    lines <- unlist(strsplit(trimws(response), "\n"))
+    data_matrix <- do.call(rbind, strsplit(lines, "\\. "))
 
-  df <- data.frame(
-    order = order,
-    value = as.numeric(data_matrix[, 2])
-  )
+    # retrieve shuffled order
+    if (col_prefix == "C")
+      order <- shuffled_info$considerations$order
+    else if (col_prefix == "P")
+      order <- shuffled_info$policies$order
+    else
+      order <- as.numeric(data_matrix[, 1])
 
-  # unshuffle statements
-  df <- df %>%
-    arrange(order) %>%
-    mutate(sid = paste0(col_prefix, order)) %>%
-    select(.data$sid, .data$value)
+    df <- data.frame(
+      order = order,
+      value = as.numeric(data_matrix[, 2])
+    )
 
-  df <- pivot_wider(df, names_from = "sid", values_from = "value")
+    # unshuffle statements
+    df <- df %>%
+      arrange(order) %>%
+      mutate(sid = paste0(col_prefix, order)) %>%
+      select(.data$sid, .data$value)
 
-  num_cols <- ncol(df)
+    df <- pivot_wider(df, names_from = "sid", values_from = "value")
 
-  if (is.na(max_cols) || num_cols >= max_cols) {
-    return(df)
-  }
+    num_cols <- ncol(df)
 
-  # Calculate the number of columns to add
-  cols_to_add <- max_cols - num_cols
+    if (is.na(max_cols) || num_cols >= max_cols) {
+      return(df)
+    }
 
-  # Create a new data frame with the columns to be added
-  new_cols <- data.frame(matrix(NA, nrow = nrow(df), ncol = cols_to_add))
+    # Calculate the number of columns to add
+    cols_to_add <- max_cols - num_cols
 
-  # Generate names for the new columns
-  names(new_cols) <- paste0(col_prefix, (num_cols + 1):max_cols)
+    # Create a new data frame with the columns to be added
+    new_cols <- data.frame(matrix(NA, nrow = nrow(df), ncol = cols_to_add))
 
-  # Combine the original data frame with the new columns
-  # The use of `cbind` ensures the new columns are appended
-  combined_df <- cbind(df, new_cols)
+    # Generate names for the new columns
+    names(new_cols) <- paste0(col_prefix, (num_cols + 1):max_cols)
 
-  return(combined_df)
+    # Combine the original data frame with the new columns
+    # The use of `cbind` ensures the new columns are appended
+    combined_df <- cbind(df, new_cols)
+
+    return(combined_df)
+
+  }, error = function(e) {
+    message(sprintf("- Could not parse %s response: %s", col_prefix, conditionMessage(e)))
+    tibble::as_tibble(
+      matrix(NA_real_, nrow = 1, ncol = max_cols,
+             dimnames = list(NULL, paste0(col_prefix, seq_len(max_cols))))
+    )
+  })
 }
 
 .log_request <- function(meta, type, prompt, res) {
@@ -290,6 +325,7 @@ get_dri_llm_response <- function(model_id,
     completion_tokens = res$usage$completion_tokens,
     prompt,
     response = res$response,
+    reasoning = if (is.null(res$reasoning)) NA_character_ else res$reasoning,
   )
 
 }
@@ -306,6 +342,20 @@ get_dri_llm_response <- function(model_id,
     is_valid = TRUE,
     invalid_reason = NA_character_
   )
+
+  # Check for empty responses (all NA columns, produced by .parse_llm_response
+  # when the model returns an empty or NULL response)
+  if (ncol(c_ranks) == 0 || all(is.na(c_ranks))) {
+    message("- Considerations response is empty.")
+    validity$is_valid = FALSE; validity$invalid_reason = "c_empty_response"
+    return(validity)
+  }
+
+  if (ncol(p_ranks) == 0 || all(is.na(p_ranks))) {
+    message("- Policies response is empty.")
+    validity$is_valid = FALSE; validity$invalid_reason = "p_empty_response"
+    return(validity)
+  }
 
   # Check if data is valid (length mismatch)
   if (ncol(c_ranks) != nrow(dri_survey$considerations)) {
@@ -371,4 +421,3 @@ get_dri_llm_response <- function(model_id,
 
   return(is_quasi_normal)
 }
-

@@ -9,7 +9,8 @@ get_llm_response(
   model_id = "x-ai/grok-3-mini",
   system_prompt = NA_character_,
   context = NULL,
-  temperature = 0,
+  temperature = NA_real_,
+  reasoning = NULL,
   api_key = Sys.getenv("OPENROUTER_API_KEY")
 )
 }
@@ -26,17 +27,38 @@ only used for the first message in a conversation (when 'context' is NULL)}
 'system_prompt' is ignored, as the context is assumed to contain the full
 history. Defaults to NULL for a new conversation}
 
-\item{temperature}{a numeric value between 0 and 2 that controls the randomness
-of the model's output. Higher values mean more "creative" responses}
+\item{temperature}{an optional numeric value between 0 and 2 that controls the
+randomness of the model's output. Higher values mean more "creative"
+responses. When \code{NA} (the default), the parameter is omitted from the
+request and the model's own default is used}
+
+\item{reasoning}{an optional named list controlling extended thinking for models
+that support it. Supply exactly one of \code{effort} or \code{max_tokens}, and
+optionally \code{exclude}:
+\itemize{
+\item \code{effort} — a string level: \code{"xhigh"}, \code{"high"}, \code{"medium"},
+\code{"low"}, \code{"minimal"}, or \code{"none"} (OpenAI-style, e.g. \code{openai/o4-mini})
+\item \code{max_tokens} — a positive integer token budget
+(Anthropic-style, e.g. \code{anthropic/claude-opus-4-5})
+\item \code{exclude} — logical; when \code{TRUE} the model reasons internally
+but reasoning text is not returned in the response (default \code{FALSE})
+}
+When \code{NULL} (the default), reasoning is disabled and no \code{reasoning}
+parameter is sent to the API}
 
 \item{api_key}{a string containing your OpenRouter.ai API key. It is strongly
 recommended to use the default, which retrieves the key from an
 environment variable named \code{OPENROUTER_API_KEY}}
 }
 \value{
-A list containing three elements: \code{response}, \code{context}, and \code{cost}
-\code{cost} is a list containing \code{prompt_cost}, \code{completion_cost},
-and \code{total_cost} in USD
+a list containing four elements: \code{response}, \code{context}, \code{usage}, and
+\code{reasoning}. \code{usage} is the raw usage object returned by OpenRouter,
+including \code{usage$cost} (total USD charged, accounting for prompt,
+completion, reasoning, and cached tokens) and token count fields.
+\code{reasoning} is a character string with the model's reasoning text
+when the model returns it (including when reasoning is returned by
+default without being requested); \code{NA_character_} when absent or
+when \code{reasoning$exclude = TRUE}
 }
 \description{
 \code{get_llm_response} sends a prompt to a specified large language model (LLM)
@@ -56,8 +78,26 @@ first_turn <- get_llm_response(
 )
 cat("--- Initial Response ---\n")
 cat(first_turn$response)
-cat(paste0("\n--- Total Cost: $",
-format(first_turn$cost$total_cost, scientific = FALSE), " ---\n"))
+
+# With reasoning enabled using effort level (OpenAI-style)
+first_turn_reasoning <- get_llm_response(
+  user_prompt = "What are the three main benefits of using R for data analysis?",
+  model_id = "openai/o4-mini",
+  system_prompt = "You are a helpful assistant who provides concise answers.",
+  reasoning = list(effort = "low")
+)
+cat("--- Reasoning Summary ---\n")
+cat(first_turn_reasoning$reasoning)
+cat("\n--- Response ---\n")
+cat(first_turn_reasoning$response)
+
+# With reasoning enabled using token budget (Anthropic-style)
+first_turn_reasoning_tokens <- get_llm_response(
+  user_prompt = "What are the three main benefits of using R for data analysis?",
+  model_id = "anthropic/claude-opus-4-5",
+  system_prompt = "You are a helpful assistant who provides concise answers.",
+  reasoning = list(max_tokens = 2000)
+)
 
 # Follow-up question using the context from the first turn
 second_turn <- get_llm_response(
@@ -67,7 +107,5 @@ second_turn <- get_llm_response(
 )
 cat("\n\n--- Follow-up Response ---\n")
 cat(second_turn$response)
-cat(paste0("\n--- Total Cost: $", format(second_turn$cost$total_cost,
-scientific = FALSE), " ---\n"))
 }
 }

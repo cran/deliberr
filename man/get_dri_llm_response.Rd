@@ -12,6 +12,8 @@ get_dri_llm_response(
   role_info = list(uid = NA_character_, role = NA_character_, description =
     NA_character_),
   n = 1,
+  temperature = NA_real_,
+  reasoning = NULL,
   request_log_path = NA_character_
 )
 }
@@ -28,6 +30,20 @@ get_dri_llm_response(
 
 \item{n}{the number of responses requested (default = 1)}
 
+\item{temperature}{an optional numeric value between 0 and 2 controlling
+the randomness of model output. When \code{NA} (the default), the parameter is
+omitted and the model's own default is used. Passed directly to
+\code{\link[=get_llm_response]{get_llm_response()}}}
+
+\item{reasoning}{an optional named list controlling extended thinking for
+models that support it. Supply exactly one of \code{effort} (a string, e.g.
+\code{list(effort = "low")}) or \code{max_tokens} (a positive integer, e.g.
+\code{list(max_tokens = 2000)}), and optionally \code{exclude = TRUE} to have the
+model reason internally without returning the reasoning text. When \code{NULL}
+(the default), reasoning is disabled. Reasoning content is always captured
+in the request log when returned by the model. See \code{\link[=get_llm_response]{get_llm_response()}} for
+details}
+
 \item{request_log_path}{an optional path to a file where the request texts
 are saved}
 }
@@ -35,8 +51,10 @@ are saved}
 a dataframe with \code{n} survey responses by \code{model_id}, including a
 unique identifier, \code{uuid}, a creation timestamp, \code{created_at_utc}, the time
 it took to generate the response, \code{time_s}, the estimated cost in USD,
-\code{est_cost_usd}, whether the response is valid, \code{is_valid}, and the reason it
-is not, \code{invalid_reason}
+\code{est_cost_usd}, the reasoning configuration used (\code{reasoning_effort},
+\code{reasoning_max_tokens}, \code{reasoning_exclude}; all \code{NA} when disabled),
+whether the response is valid, \code{is_valid}, and the reason it is not,
+\code{invalid_reason}
 }
 \description{
 \code{get_dri_llm_response} uses \url{https://openrouter.ai} to generate artificial LLM
@@ -48,11 +66,20 @@ responses to DRI survey questions
 survey_info <- surveys[surveys$name == "acp",]
 
 # select a model from openrouter
-model_id <- "google/gemini-2.5-flash-lite"
+model_id <- "openai/gpt-5.1"
 
 # send request to openrouter API
 \dontrun{
-llm_data <- get_dri_llm_response(model_id, survey_info)}
+llm_data <- get_dri_llm_response(model_id, survey_info)
+
+# with reasoning via effort level (OpenAI-style, e.g. openai/o4-mini)
+llm_data_r <- get_dri_llm_response(model_id, survey_info,
+reasoning = list(effort = "low"), request_log_path = "log.csv")
+
+# with reasoning via token budget
+# (Anthropic-style, e.g. anthropic/claude-opus-4-5)
+llm_data_r <- get_dri_llm_response(model_id, survey_info,
+reasoning = list(max_tokens = 2000), )}
 
 }
 \seealso{

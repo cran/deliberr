@@ -6,7 +6,7 @@
 \alias{deliberr-package}
 \title{deliberr: Methods for Deliberation Analysis}
 \description{
-An implementation of deliberative reasoning index (DRI) and related tools for analysis of deliberation survey data. Calculation of DRI, plot of intersubjective correlations (IC), generation of large-language model (LLM) survey data, and permutation tests are supported. Example datasets and a graphical user interface (GUI) are also available to support analysis. For more information, see Niemeyer and Veri (2022) \doi{10.1093/oso/9780192848925.003.0007}.
+An implementation of deliberative reasoning index (DRI) and related tools for analysis of deliberation survey data. Calculation of DRI, plot of intersubjective correlations (IC), generation of large-language model (LLM) survey data, and permutation tests are supported. Example datasets and a graphical user interface (GUI) are also available to support analysis. For more information, see Niemeyer and Veri (2022) \doi{10.1093/oso/9780192848925.003.0007}. For an alternative version of this dataset, see Niemeyer et al. (2024) \doi{10.1017/S0003055423000023}.
 }
 \seealso{
 Useful links:

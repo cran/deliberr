@@ -7,11 +7,15 @@
 get_model_ids()
 }
 \value{
-a dataframe with columns \code{provider} and \code{model}
+a dataframe with columns \code{provider}, \code{model}, and one logical column
+per tracked parameter (\code{temperature}, \code{reasoning}, \code{include_reasoning},
+\code{reasoning_effort}, \code{max_tokens}), indicating whether the model supports it
 }
 \description{
 \code{get_model_ids} uses OpenRouter to get \code{provider} and \code{model} names. The
-\code{model_id} can be recreated as \code{provider/model}
+\code{model_id} can be recreated as \code{provider/model}. It also returns one binary
+column for each of the key supported parameters: \code{temperature}, \code{reasoning},
+\code{include_reasoning}, \code{reasoning_effort}, and \code{max_tokens}
 }
 \examples{
 
